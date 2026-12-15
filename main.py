@@ -8,9 +8,10 @@ Pipeline per test case (up to 128 numbers):
      numbers with no small factor skip almost all trial work.
   3. Deterministic Miller-Rabin with tiered proven base sets
      (3 bases below 7.6e10, 4 below 2.2e13, Sinclair's 7 below 2**64).
-  4. Composite cores get extended chunked trial division to 10000,
-     then perfect-square / perfect-cube checks (isqrt / float root
-     verified exactly), so prime powers never reach rho.
+  4. Composite cores get perfect-square / perfect-cube checks
+     (isqrt / float root verified exactly), so prime powers never
+     reach rho.  (Extended trial division past 1000 was measured
+     slower than letting batched rho find those factors.)
   5. Remaining composite cores are factored with Pollard's rho using
      Brent's cycle search and a gcd every 128 steps.  Several cores
      are walked at once modulo their product (CRT batching): one
@@ -227,6 +228,11 @@ def solve(xs):
         """Route n: prime -> append, perfect power -> recurse on root,
         otherwise queue for rho."""
         while n > 1:
+            if n < 1000000:
+                # No prime factor below 1000 (trial division / parent
+                # core), so a remainder below 1000**2 is prime.
+                factors.extend([n] * exp)
+                return
             if not known_composite and is_prime(n):
                 factors.extend([n] * exp)
                 return
@@ -236,6 +242,9 @@ def solve(xs):
                 n = root
                 exp *= 2
                 continue
+            if n <= 1000000000:
+                pool.append((n, exp, factors))
+                return
             root = round(n ** (1.0 / 3.0))
             while (root + 1) ** 3 <= n:
                 root += 1
@@ -249,9 +258,8 @@ def solve(xs):
             return
 
     chunks_small = build_chunks(1000)
-    chunks_ext = build_chunks(10000, 1001) if len(order) >= 16 else None
 
-    pending = []         # composite cores for extended trial / rho
+    pending = []         # composite cores awaiting classification
     for x in order:
         factors = owners[x]
         core = x
@@ -269,20 +277,7 @@ def solve(xs):
             continue
         pending.append((core, factors))
 
-    if pending and chunks_ext is None and len(pending) >= 8:
-        chunks_ext = build_chunks(10000, 1001)
     for core, factors in pending:
-        if chunks_ext:
-            core, prime = trial(core, chunks_ext, factors)
-            if core == 1:
-                continue
-            if prime:
-                factors.append(core)
-                continue
-            # Remainder may have become prime after extraction.
-            if is_prime(core):
-                factors.append(core)
-                continue
         classify(core, 1, factors, known_composite=True)
 
     while pool:
